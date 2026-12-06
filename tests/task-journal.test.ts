@@ -66,9 +66,20 @@ it("does not submit again after the canonical commit succeeded but its response 
 });
 it("persists ordinary Matrix policy-accepted input before claiming its tool lifecycle", async () => {
   const calls = [];
-  const call = async (request) => { calls.push(request); return request.action === "matrix.accept" ? "event-key" : { identity: { event_key: "event-key" } }; };
+  const call = async (request) => { calls.push(request); return request.action === "matrix.accept" ? "event-key" : { recovery: "resume", identity: { event_key: "event-key" } }; };
   const source = { sender: "@human:test", content: { body: "Own plain request" } };
   const journal = await prepareNativeMessage({ room_id: "!own:test", event_id: "$own", native_source: source }, call);
   expect(calls.map((entry) => entry.action)).toEqual(["matrix.accept", "matrix.message.claim", "matrix.message.current"]);
-  expect(calls[0].source).toBe(source); expect(journal.identity.event_key).toBe("event-key");
+  expect(calls[0].source).toBe(source);
+  expect(journal).toEqual({ kind: "message", identity: { event_key: "event-key" } });
+});
+
+it("returns the saved failure for Matrix delivery without admitting another model call", async () => {
+  const call = vi.fn()
+    .mockResolvedValueOnce("event-key")
+    .mockResolvedValueOnce({ recovery: "deliver", identity: { event_key: "event-key" },
+      saved_result: "处理失败", execution: { checkpoint: { reply_txn: "failure-txn" } } });
+  const result = await prepareNativeMessage({ room_id: "!own:test", event_id: "$own", native_source: {} }, call);
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(result).toEqual({ kind: "deliver", identity: { event_key: "event-key" }, text: "处理失败", transaction: "failure-txn" });
 });

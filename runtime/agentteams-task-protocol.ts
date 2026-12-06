@@ -24,6 +24,7 @@ export type TaskProtocolFrame = {
   systemContract?: string;
   traceFields?: Record<string, string | number | boolean | string[]>;
   roster?: Record<string, unknown>;
+  nativeMessage?: Exclude<Awaited<ReturnType<typeof prepareNativeMessage>>, { kind: "message" }>;
   journal?: { kind: "task" | "message"; identity: Record<string, unknown> };
   journalQueue?: Promise<void>;
 };
@@ -186,7 +187,14 @@ export async function prepareTaskProtocol(meta: Record<string, any>): Promise<Ta
     if (role === "manager") frame.deliveryRoom = meta.room_id;
   }
   if (event?.kind === "assistant_digest") return frame;
-  if (!event && role !== "manager") frame.journal = await prepareNativeMessage(meta);
+  if (role !== "manager" && (!event || ["task_submitted", "main_task_ready"].includes(event.kind))) {
+    const message = await prepareNativeMessage(meta);
+    if (message.kind === "message") frame.journal = message;
+    else {
+      frame.nativeMessage = message;
+      return frame;
+    }
+  }
   if (role === "manager") frame.roster = await taskNative({ operation: "roster", role });
   else if (["leader", "team_leader"].includes(role)) frame.roster = await taskNative({
     operation: "roster", role, team: meta.registered_team,

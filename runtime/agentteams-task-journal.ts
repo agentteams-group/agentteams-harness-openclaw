@@ -38,6 +38,11 @@ export async function prepareNativeMessage(meta: Record<string, any>, call: RPC 
   const event = await call({ action: "matrix.accept", runtime: "openclaw", room_id: meta.room_id,
     event_id: meta.event_id, source: meta.native_source, intent: "message" });
   const claimed = await call({ action: "matrix.message.claim", runtime: "openclaw", event_key: event });
+  if (claimed.recovery === "deliver") {
+    return { kind: "deliver" as const, identity: claimed.identity,
+      text: claimed.saved_result, transaction: claimed.execution.checkpoint.reply_txn };
+  }
+  if (claimed.recovery !== "resume") return { kind: "skip" as const };
   await call({ action: "matrix.message.current", runtime: "openclaw", identity: claimed.identity });
   return { kind: "message" as const, identity: claimed.identity };
 }

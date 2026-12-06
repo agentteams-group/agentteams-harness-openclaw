@@ -187,7 +187,7 @@ export async function prepareTaskProtocol(meta: Record<string, any>): Promise<Ta
     if (role === "manager") frame.deliveryRoom = meta.room_id;
   }
   if (event?.kind === "assistant_digest") return frame;
-  if (role !== "manager" && (!event || ["task_submitted", "main_task_ready"].includes(event.kind))) {
+  if (!event && role !== "manager") {
     const message = await prepareNativeMessage(meta);
     if (message.kind === "message") frame.journal = message;
     else {

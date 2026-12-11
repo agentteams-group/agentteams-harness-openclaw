@@ -69,7 +69,7 @@ index a39add23..1a03e9ad 100644
 +            }
 +            // Native /steer owns queue admission, persistence and boundary fallback.
 +            if (directRuns.get(roomId) === active && !active.controller.signal.aborted) {
-+              resolvedIngressResult.bodyText = "/steer " + resolvedIngressResult.bodyText;
++              resolvedIngressResult.bodyText = "/steer " + MatrixTaskProgress.steer(`openclaw:${roomId}:${active.id}`, eventId, active.inputs.join("\n\n"), resolvedIngressResult.bodyText);
 +              resolvedIngressResult.commandBodyText = resolvedIngressResult.bodyText;
 +              resolvedIngressResult.isControlCommand = true;
 +            }

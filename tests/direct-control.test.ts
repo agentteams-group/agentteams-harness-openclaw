@@ -48,7 +48,7 @@ it('confirms Stop after the native exec exits', async () => {
   expect(inputs).toHaveLength(1);
 }, 30000);
 
-it('routes consecutive supplements through native /steer while the original tool stays alive', async () => {
+it('routes consecutive supplements through native steering without a chat command', async () => {
   installMatrixMonitorTestRuntime();
   const directory = mkdtempSync(path.join(tmpdir(), 'at-dm-openclaw-steer-'));
   directories.push(directory);
@@ -65,6 +65,7 @@ it('routes consecutive supplements through native /steer while the original tool
         await replyOptions?.onAgentRunStart?.('native-run');
         await exec.execute('native-tool', { command: `echo $$ > ${pidfile}; sleep 3; touch ${marker}`, timeoutSeconds: 10 }, replyOptions?.abortSignal);
       } else {
+        expect(replyOptions?.queueModeOverride).toBe("steer");
         commands.push(String(ctx.CommandBody));
       }
       return { queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } };
@@ -78,7 +79,7 @@ it('routes consecutive supplements through native /steer while the original tool
     await handler('!room:example.org', control);
     expect(() => process.kill(Number(readFileSync(pidfile, 'utf8').trim()), 0)).not.toThrow();
   }
-  expect(commands).toEqual(['/steer 补充 0', '/steer 补充 1']);
+  expect(commands).toEqual(['补充 0', '补充 1']);
   const statuses = () => sent.mock.calls.map(call => (call[1] as Record<string, any>)['com.agentteams.execution']?.status).filter(Boolean);
   expect(statuses()).toEqual(['running']);
   await original;

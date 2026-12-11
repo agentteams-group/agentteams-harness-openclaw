@@ -11,6 +11,7 @@ import { MatrixTaskProgress } from "./agentteams-task-progress.js";
 export type TaskProtocolFrame = {
   context: Record<string, any>;
   progressRunId?: string;
+  directSteerAuthority?: Record<string, unknown>;
   prepared?: Record<string, any>;
   deliveryRoom?: string;
   deliveryFacts?: string[];

@@ -51,7 +51,7 @@ export class MatrixTaskProgress {
       if (event.type === "message_start" && event.message.role === "user") {
         const input = typeof event.message.content === "string" ? event.message.content
           : event.message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-        const steer = /^\[AgentTeams steer (\$[^\]\s]+)\]\n/.exec(input);
+        const steer = /^\[AgentTeams steer (\$[^\]\s]+)\]\n/m.exec(input);
         if (steer && this.steers.has(steer[1])) {
           const source = this.steers.get(steer[1])!;
           this.steers.delete(steer[1]);

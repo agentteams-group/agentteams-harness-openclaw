@@ -9,11 +9,12 @@ index 91f5954..1d3d7a2 100644
 -import { getAgentTeamsTaskRecovery } from "./agentteams-task-recovery.js";
 +import { getAgentTeamsTaskRecovery, taskRecoveryRPC } from "./agentteams-task-recovery.js";
  import { resolveHumanDelayConfig } from "openclaw/plugin-sdk/agent-runtime";
-@@ -147,6 +148,7 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
+@@ -147,7 +148,8 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
        | import("openclaw/plugin-sdk/persistent-dedupe").ChannelReplayClaimHandle
        | undefined;
      let draftControllerRef: Awaited<ReturnType<typeof createMatrixDraftController>> | undefined;
 +    let taskProgress: MatrixTaskProgress | undefined;
+     let nativeSteer = false;
      let directRun: ReturnType<typeof directRuns.get>;
      let directFailed = false;
      try {
@@ -48,7 +49,7 @@ index 91f5954..1d3d7a2 100644
        const isPollEvent = isPollEventType(eventType);
        const isReactionEvent = eventType === EventType.Reaction;
        const locationContent = event.content as LocationMessageEventContent;
-@@ -395,11 +401,28 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
+@@ -395,11 +401,38 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
          replyTarget,
          sharedDmContextNotice,
        } = inboundContext;
@@ -70,6 +71,16 @@ index 91f5954..1d3d7a2 100644
 +        }
 +        return;
 +      }
++      const eligibleDirectSteer = nativeSteer || (!directRuns.has(roomId)
++        && isDirectMessage && !coordinationMeta && await directMember(roomId, senderId));
++      if (taskFrame && eligibleDirectSteer && !taskFrame.prepared
++          && (!taskFrame.journal || taskFrame.journal.kind === "message")) {
++        taskFrame.directSteerAuthority = {
++          room: roomId, caller: senderId, role: taskFrame.context.role, actor: taskFrame.context.actor,
++          deliveryRoom: taskFrame.deliveryRoom, journalKind: taskFrame.journal?.kind,
++          roster: taskFrame.roster,
++        };
++      }
 +      if (taskFrame && coordinationMeta?.teamharness_coordination?.kind !== "assistant_digest") {
 +        progressRunId = `openclaw:${roomId}:${eventId}`;
 +        taskProgress = new MatrixTaskProgress((content) => replyClient.sendMessage(roomId, content), progressRunId);
@@ -79,7 +90,7 @@ index 91f5954..1d3d7a2 100644
        const mediaLocalRoots = getAgentScopedMediaLocalRoots(cfg, _route.agentId);
        const { onModelSelected, ...prefixOptions } = createReplyPrefixOptions({
          cfg,
-@@ -724,6 +747,8 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
+@@ -724,6 +757,8 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
        }
        runtime.error?.(`matrix handler failed: ${String(err)}`);
      } finally {
@@ -88,3 +99,31 @@ index 91f5954..1d3d7a2 100644
        // Stop the draft stream timer so partial drafts don't leak if the
        // model run throws or times out mid-stream.
        const draftStream = draftControllerRef?.draftStream;
+diff --git a/src/auto-reply/reply/reply-tool-authority.ts b/src/auto-reply/reply/reply-tool-authority.ts
+--- a/src/auto-reply/reply/reply-tool-authority.ts
++++ b/src/auto-reply/reply/reply-tool-authority.ts
+@@ -337,6 +337,14 @@
+   }
+ }
+-
++
++function stableReplyToolBindings(bindings: ReplyToolAuthorityInput["run"]["toolBindings"]) {
++  const task = bindings?.agentteamsTask as { directSteerAuthority?: unknown } | undefined;
++  if (!task?.directSteerAuthority) return bindings;
++  // Keep the verified direct-room scope in the comparison. The binding itself
++  // still retains its own event, journal identity, and delivery state if input queues.
++  return { ...bindings, agentteamsTask: task.directSteerAuthority };
++}
++
+ /** Fingerprints the complete model-facing tool authority owned by one queued turn. */
+ export function resolveFollowupRunToolAuthorityFingerprint(
+   snapshot: ReplyToolAuthorityInput,
+@@ -401,7 +409,7 @@
+           authority && themeProfileId === authority.profileId
+             ? { ownProfile: true }
+             : themeProfileId,
+-        toolBindings: execution.toolBindings,
++        toolBindings: stableReplyToolBindings(execution.toolBindings),
+       }),
+     )
+     .digest("hex");

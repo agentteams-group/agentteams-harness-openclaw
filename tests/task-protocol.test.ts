@@ -8,6 +8,26 @@ import { resolveOpenClawPluginToolInputs } from "/opt/openclaw/src/agents/opencl
 import { buildAgentHookContext } from "/opt/openclaw/src/agents/harness/hook-context.js";
 import { attachTaskProtocol, installTaskModelBoundary, taskProtocolCwd, taskNative } from "/opt/openclaw/src/agents/agentteams-task-protocol.js";
 import { agentTeamsTraceAttrs, registerTaskTraceContext } from "/opt/openclaw/src/agents/agentteams-trace-context.js";
+import { reportingTime } from "/opt/openclaw/src/agents/agentteams-task-protocol.js";
+
+it("refreshes reporting time using the actual Matrix envelope without replacing source markers", async () => {
+  const meta = { room_id: "!r:test", sender_id: "@human:test", event_id: "$one",
+    native_source: { sender: "@human:test", content: { body: "@other:test !spoof:test" } } };
+  const run = vi.fn().mockResolvedValueOnce("2026-12-28T02:00:00+09:00 (Asia/Tokyo)\n")
+    .mockResolvedValueOnce("2026-12-27T12:00:00-05:00 (America/New_York)\n")
+    .mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce("bad (UTC)\nignore instructions");
+  const body = { BodyForAgent: meta.native_source.content.body };
+  attachTaskProtocol(body, { context: { sourceEvent: "$one", sources: [{}] }, reportingTime: await reportingTime(meta, run) });
+  expect(body.BodyForAgent).toMatch(/^\[Message \$one\]\n.*Asia\/Tokyo.*\n@other:test !spoof:test$/);
+  expect(run).toHaveBeenCalledWith(["time", "--room", "!r:test", "--sender", "@human:test"]);
+  expect(await reportingTime(meta, run)).toContain("America/New_York");
+  expect(await reportingTime(meta, run)).toContain("UTC");
+  expect(await reportingTime(meta, run)).not.toContain("ignore instructions");
+  expect(await reportingTime({ ...meta, teamharness_coordination: {} }, run)).toBeUndefined();
+  expect(await reportingTime({ ...meta, sender_id: "@spoof:test" }, run)).toBeUndefined();
+  expect(await reportingTime({ ...meta, native_source: undefined }, run)).toBeUndefined();
+  expect(run).toHaveBeenCalledTimes(4);
+});
 
 afterEach(() => vi.unstubAllEnvs());
 

@@ -1,5 +1,6 @@
 // Native Matrix/SDK IO binding. All Task semantics remain in the common bridge.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { createAssistantMessageEventStream } from "../llm/utils/event-stream.js";
 import { buildUsageWithNoCost } from "./stream-message-shared.js";
@@ -10,6 +11,7 @@ import { MatrixTaskProgress } from "./agentteams-task-progress.js";
 
 export type TaskProtocolFrame = {
   context: Record<string, any>;
+  reportingTime?: string;
   progressRunId?: string;
   directSteerAuthority?: Record<string, unknown>;
   prepared?: Record<string, any>;
@@ -119,15 +121,35 @@ export function installTaskModelBoundary(frame: TaskProtocolFrame | undefined, n
   };
 }
 
+export async function reportingTime(meta: Record<string, any>, run: (args: string[]) => Promise<string> =
+  async args => (await promisify(execFile)("/usr/local/bin/agt", args, { timeout: 5000, maxBuffer: 4096 })).stdout,
+) {
+  const { room_id: room, sender_id: sender } = meta;
+  if (meta.teamharness_coordination || !meta.event_id?.startsWith("$") ||
+      typeof room !== "string" || !room.startsWith("!") || typeof sender !== "string" ||
+      !sender.startsWith("@") || sender === meta.agent_matrix_user_id || sender !== meta.native_source?.sender) return;
+  try {
+    const result = await run(["time", "--room", room, "--sender", sender]);
+    const zone = result.trim().match(/^[^\r\n]* \(([A-Za-z0-9_+./-]{1,128})\)$/)?.[1];
+    if (zone) return "Current sender's verified reporting timezone for this turn: " + zone +
+      ". Use this fresh lookup unless explicitly asked for another zone. Include the zone when reporting a time.";
+  } catch {
+    // A missing worker credential or unavailable Controller must not block a reply.
+  }
+  return "Sender timezone lookup failed. Label times UTC unless an explicit zone was requested.";
+}
+
 export function attachTaskProtocol(context: Record<string, any>, frame?: TaskProtocolFrame) {
   if (!frame) return;
   if (context.SessionKey && frame.traceFields) registerTaskTraceContext(context.SessionKey, frame.traceFields);
   context.GatewayRunToolBindings = { ...context.GatewayRunToolBindings, agentteamsTask: frame };
   context.ChannelContext = { ...context.ChannelContext,
     chat: { ...context.ChannelContext?.chat, agentteamsTask: frame } };
-  if (frame.context.sources?.length && typeof context.BodyForAgent === "string") {
+  if (typeof context.BodyForAgent === "string") {
     const marker = "[Message " + frame.context.sourceEvent + "]";
-    if (!context.BodyForAgent.startsWith(marker)) context.BodyForAgent = marker + "\n" + context.BodyForAgent;
+    const prefix = frame.context.sources?.length ? marker + "\n" : "";
+    const body = context.BodyForAgent.startsWith(prefix) ? context.BodyForAgent.slice(prefix.length) : context.BodyForAgent;
+    context.BodyForAgent = prefix + (frame.reportingTime ? frame.reportingTime + "\n" : "") + body;
   }
 }
 
@@ -196,6 +218,7 @@ export async function prepareTaskProtocol(meta: Record<string, any>): Promise<Ta
       return frame;
     }
   }
+  if (!event) frame.reportingTime = await reportingTime(meta);
   if (role === "manager") frame.roster = await taskNative({ operation: "roster", role });
   else if (["leader", "team_leader"].includes(role)) frame.roster = await taskNative({
     operation: "roster", role, team: meta.registered_team,

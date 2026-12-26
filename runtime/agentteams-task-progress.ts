@@ -2,6 +2,22 @@ import { execFile } from "node:child_process";
 import type { AgentEvent } from "../../packages/agent-core/src/types.js";
 import { redactSensitiveText } from "../logging/redact.js";
 
+async function fileActivity(path: unknown, project?: string): Promise<Record<string, unknown> | undefined> {
+  if (typeof path !== "string" || !path || path.length > 4096) return;
+  return new Promise((resolve) => {
+    const child = execFile("python3", ["/opt/agentteams/scripts/lib/run_file_activity.py"],
+      { timeout: 650, maxBuffer: 8192 }, (error, stdout) => {
+        if (error) return resolve(undefined);
+        try {
+          const info = JSON.parse(stdout);
+          resolve(info?.path ? info : undefined);
+        } catch { resolve(undefined); }
+      });
+    child.stdin?.on("error", () => resolve(undefined));
+    child.stdin?.end(JSON.stringify({ path, project }));
+  });
+}
+
 // The Matrix extension and embedded runner load separate copies of this module.
 const registryKey = Symbol.for("agentteams.matrix.task-progress");
 const activeKey = Symbol.for("agentteams.matrix.active-progress");
@@ -15,6 +31,7 @@ const active = registry[activeKey] ??= new Map<string, MatrixTaskProgress>();
 /** Native events become display-only run blocks; no message is fed back to the agent. */
 export class MatrixTaskProgress {
   readonly runId: string;
+  private project?: string;
   private queue = Promise.resolve();
   private calls = new Map<string, { eventId: string; block: Record<string, unknown>; segment?: string }>();
   private steers = new Map<string, { original: string; input: string }>();
@@ -44,7 +61,8 @@ export class MatrixTaskProgress {
     return text.length <= 4096 ? JSON.parse(text) : { preview: text.slice(0, 4096), truncated: true };
   }
 
-  attach(agent: { subscribe: (listener: (event: AgentEvent) => void) => () => void }) {
+  attach(agent: { subscribe: (listener: (event: AgentEvent) => void) => () => void }, project?: string) {
+    this.project = project;
     if (pending.get(this.runId) === this) pending.delete(this.runId);
     this.unsubscribe?.();
     this.unsubscribe = agent.subscribe((event) => {
@@ -94,7 +112,7 @@ export class MatrixTaskProgress {
       "org.agentteams.run": { version: "1", run_id: this.runId, blocks: [block],
         ...(segment ? { supplement_event_id: segment } : {}), ...(feedback ? { supplement_ack: true } : {}) },
       ...(feedback ? { "m.relates_to": { "m.in_reply_to": { event_id: segment } } } : {}) };
-    return this.send(previous ? { ...content, "m.new_content": content,
+    return this.send(previous ? { ...content, ...(block.file_activity ? { "org.agentteams.run": undefined } : {}), "m.new_content": content,
       "m.relates_to": { rel_type: "m.replace", event_id: previous } } : content);
   }
 
@@ -106,6 +124,11 @@ export class MatrixTaskProgress {
     } else if (event.type === "tool_execution_start" && !event.hideFromChannelProgress) {
       const block = { type: "tool_call", tool_call_id: event.toolCallId, tool_name: event.toolName,
         arguments: this.bounded(event.args ?? {}), status: "running", started_at: Date.now() };
+      if (["edit", "write"].includes(event.toolName)) {
+        const args = event.args as Record<string, unknown> | undefined;
+        const info = await fileActivity(args?.path ?? args?.file_path, this.project);
+        if (info) Object.assign(block, { file_activity: info });
+      }
       const eventId = await this.block(block, undefined, segment);
       this.calls.set(event.toolCallId, { eventId, block, segment });
     } else if (event.type === "tool_execution_end" && !event.hideFromChannelProgress) {
@@ -113,6 +136,8 @@ export class MatrixTaskProgress {
       if (call) {
         call.block = { ...call.block, result: this.bounded(event.result),
           status: event.isError ? "failed" : "succeeded", finished_at: Date.now() };
+        const info = call.block.file_activity as { path: string } | undefined;
+        if (info && call.eventId) call.block.arguments = { path: info.path };
         await this.block(call.block, call.eventId, call.segment);
       }
     } else if (event.type === "agent_end") {

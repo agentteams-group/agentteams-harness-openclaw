@@ -1,6 +1,24 @@
+import { createRequire } from "node:module";
 import { execFile } from "node:child_process";
 import type { AgentEvent } from "../../packages/agent-core/src/types.js";
 import { redactSensitiveText } from "../logging/redact.js";
+import { nativeToolFailed } from "./agentteams-tool-status.js";
+
+async function fileActivity(path: unknown, project?: string): Promise<Record<string, unknown> | undefined> {
+  if (!Array.isArray(path) && (typeof path !== "string" || !path || path.length > 4096)) return;
+  return new Promise((resolve) => {
+    const child = execFile("python3", ["/opt/agentteams/scripts/lib/run_file_activity.py"],
+      { timeout: 650, maxBuffer: 16384 }, (error, stdout) => {
+        if (error) return resolve(undefined);
+        try {
+          const info = JSON.parse(stdout);
+          resolve((Array.isArray(path) ? info?.file_activity : info?.path) ? info : undefined);
+        } catch { resolve(undefined); }
+      });
+    child.stdin?.on("error", () => resolve(undefined));
+    child.stdin?.end(JSON.stringify(Array.isArray(path) ? { operation: "paths", paths: path, project } : { path, project }));
+  });
+}
 
 // The Matrix extension and embedded runner load separate copies of this module.
 const registryKey = Symbol.for("agentteams.matrix.task-progress");
@@ -15,6 +33,7 @@ const active = registry[activeKey] ??= new Map<string, MatrixTaskProgress>();
 /** Native events become display-only run blocks; no message is fed back to the agent. */
 export class MatrixTaskProgress {
   readonly runId: string;
+  private project?: string;
   private queue = Promise.resolve();
   private calls = new Map<string, { eventId: string; block: Record<string, unknown>; segment?: string }>();
   private steers = new Map<string, { original: string; input: string }>();
@@ -44,7 +63,14 @@ export class MatrixTaskProgress {
     return text.length <= 4096 ? JSON.parse(text) : { preview: text.slice(0, 4096), truncated: true };
   }
 
-  attach(agent: { subscribe: (listener: (event: AgentEvent) => void) => () => void }) {
+  attach(agent: { subscribe: (listener: (event: AgentEvent) => void) => () => void }, project?: string) {
+    this.project = project;
+    let changes: { start(id: string, command: boolean): void; finish(id: string, success: boolean): string[] } | undefined;
+    if (project) {
+      try {
+        changes = createRequire(import.meta.url)("/opt/agentteams/scripts/lib/run_output_changes.cjs")(project);
+      } catch { /* Optional Core helper. */ }
+    }
     if (pending.get(this.runId) === this) pending.delete(this.runId);
     this.unsubscribe?.();
     this.unsubscribe = agent.subscribe((event) => {
@@ -60,7 +86,15 @@ export class MatrixTaskProgress {
         }
       }
       const segment = this.segment;
-      this.queue = this.queue.then(() => this.publish(event, segment)).catch((error) => {
+      let paths: string[] | undefined;
+      if (event.type === "tool_execution_start" && ["exec", "bash", "write", "edit", "apply_patch"].includes(event.toolName)) {
+        const args = event.args as Record<string, unknown> | undefined;
+        changes?.start(event.toolCallId, ["exec", "bash"].includes(event.toolName) && !args?.background && !event.hideFromChannelProgress);
+      } else if (event.type === "tool_execution_end") {
+        const result = event.result as { details?: { status?: string } } | undefined;
+        paths = changes?.finish(event.toolCallId, !event.isError && !nativeToolFailed(result) && result?.details?.status !== "running");
+      }
+      this.queue = this.queue.then(() => this.publish(event, segment, paths)).catch((error) => {
         console.error("Matrix native progress delivery failed:", error.message);
       });
       if (event.type === "agent_end") this.unsubscribe?.();
@@ -94,11 +128,11 @@ export class MatrixTaskProgress {
       "org.agentteams.run": { version: "1", run_id: this.runId, blocks: [block],
         ...(segment ? { supplement_event_id: segment } : {}), ...(feedback ? { supplement_ack: true } : {}) },
       ...(feedback ? { "m.relates_to": { "m.in_reply_to": { event_id: segment } } } : {}) };
-    return this.send(previous ? { ...content, "m.new_content": content,
+    return this.send(previous ? { ...content, ...(block.file_activity ? { "org.agentteams.run": undefined } : {}), "m.new_content": content,
       "m.relates_to": { rel_type: "m.replace", event_id: previous } } : content);
   }
 
-  private async publish(event: AgentEvent, segment?: string) {
+  private async publish(event: AgentEvent, segment?: string, paths?: string[]) {
     if (event.type === "message_end" && event.message.role === "assistant") {
       const summary = event.message.content.filter((part) => part.type === "thinking")
         .map((part) => part.thinking).join("\n\n");
@@ -106,13 +140,21 @@ export class MatrixTaskProgress {
     } else if (event.type === "tool_execution_start" && !event.hideFromChannelProgress) {
       const block = { type: "tool_call", tool_call_id: event.toolCallId, tool_name: event.toolName,
         arguments: this.bounded(event.args ?? {}), status: "running", started_at: Date.now() };
+      if (["edit", "write"].includes(event.toolName)) {
+        const args = event.args as Record<string, unknown> | undefined;
+        const info = await fileActivity(args?.path ?? args?.file_path, this.project);
+        if (info) Object.assign(block, { file_activity: info });
+      }
       const eventId = await this.block(block, undefined, segment);
       this.calls.set(event.toolCallId, { eventId, block, segment });
     } else if (event.type === "tool_execution_end" && !event.hideFromChannelProgress) {
       const call = this.calls.get(event.toolCallId);
       if (call) {
         call.block = { ...call.block, result: this.bounded(event.result),
-          status: event.isError ? "failed" : "succeeded", finished_at: Date.now() };
+          status: event.isError || nativeToolFailed(event.result) ? "failed" : "succeeded", finished_at: Date.now() };
+        const info = call.block.file_activity as { path: string } | undefined;
+        if (info && call.eventId) call.block.arguments = { path: info.path };
+        if (paths?.length) Object.assign(call.block, await fileActivity(paths, this.project));
         await this.block(call.block, call.eventId, call.segment);
       }
     } else if (event.type === "agent_end") {

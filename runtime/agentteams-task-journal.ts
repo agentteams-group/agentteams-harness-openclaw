@@ -1,6 +1,7 @@
 // Awaited native tool execution binding to the shared authoritative journal.
 import { spawn } from "node:child_process";
 import { getPluginToolMeta } from "../plugins/tool-metadata.js";
+import { nativeToolFailed } from "./agentteams-tool-status.js";
 import type { AnyAgentTool } from "./tools/common.js";
 
 type Frame = { journal?: { kind: "task" | "message"; identity: Record<string, unknown> };
@@ -79,7 +80,7 @@ export function bindNativeTaskTools(tools: AnyAgentTool[], frame?: Frame, call: 
           result = await execute(...args);
           if (frame.unresolvedEffects) throw new Error("Native tool returned no verified outcome");
           await call({ action: prefix + "finish_tools", runtime: "openclaw", identity, operation_id: operation,
-            results: [{ id: args[0], content: result.content, isError: result.isError === true }] });
+            results: [{ id: args[0], content: result.content, isError: nativeToolFailed(result) }] });
         } catch (error) { frame.unresolvedEffects = true; throw error; }
         return result;
       } finally { release(); }

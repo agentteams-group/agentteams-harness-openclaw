@@ -27,7 +27,7 @@ FROM higress-registry.cn-hangzhou.cr.aliyuncs.com/higress/golang:1.26-alpine AS 
 WORKDIR /build
 COPY --from=agentteams /agentteams-controller/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -o /out/agt ./cmd/agt && /out/agt assistant --help > /dev/null
+    CGO_ENABLED=0 go build -o /out/agt ./cmd/agt && /out/agt assistant --help > /dev/null && /out/agt time --help > /dev/null
 
 FROM ${OPENCLAW_BASE_IMAGE}
 
@@ -49,6 +49,7 @@ RUN git -C /opt/openclaw apply /tmp/agentteams-observability.patch
 COPY patches/work-admission.patch /tmp/agentteams-work-admission.patch
 RUN git -C /opt/openclaw apply /tmp/agentteams-work-admission.patch
 
+COPY runtime/agentteams-tool-status.ts /opt/openclaw/src/agents/agentteams-tool-status.ts
 COPY runtime/agentteams-task-journal.ts /opt/openclaw/src/agents/agentteams-task-journal.ts
 COPY runtime/agentteams-task-checkpoint.ts /opt/openclaw/src/agents/agentteams-task-checkpoint.ts
 COPY runtime/agentteams-task-protocol.ts /opt/openclaw/src/agents/agentteams-task-protocol.ts

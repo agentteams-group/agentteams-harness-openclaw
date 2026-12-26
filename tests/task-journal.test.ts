@@ -18,6 +18,18 @@ function fixture(kind = "task") {
   const tool: any = { name: "exec", execute: vi.fn(async () => { log.push("native-effect"); return { content: [{ type: "text", text: "own output" }] }; }) };
   return { frame, call, log, tool };
 }
+it.each(["task", "message"])("journals a structured read error for %s without losing the native result", async (kind) => {
+  const f = fixture(kind);
+  const result = { content: [{ type: "text", text: "ENOENT" }], isError: false, details: { status: "error" } };
+  f.tool.name = "read";
+  f.tool.execute.mockResolvedValue(result);
+  bindNativeTaskTools([f.tool], f.frame, f.call);
+  expect(await f.tool.execute("missing", { path: "missing.txt" })).toBe(result);
+  expect(f.call).toHaveBeenCalledWith(expect.objectContaining({
+    action: kind === "task" ? "finish_tools" : "matrix.message.finish_tools",
+    results: [{ id: "missing", content: result.content, isError: true }],
+  }));
+});
 it("awaits the durable start and confirmed return before advancing native execution", async () => {
   const f = fixture(); bindNativeTaskTools([f.tool], f.frame, f.call);
   await f.tool.execute("call-1", { command: "own-fixture" });

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { execFile } from "node:child_process";
 import type { AgentEvent } from "../../packages/agent-core/src/types.js";
 import { redactSensitiveText } from "../logging/redact.js";
+import { nativeToolFailed } from "./agentteams-tool-status.js";
 
 async function fileActivity(path: unknown, project?: string): Promise<Record<string, unknown> | undefined> {
   if (!Array.isArray(path) && (typeof path !== "string" || !path || path.length > 4096)) return;
@@ -90,8 +91,8 @@ export class MatrixTaskProgress {
         const args = event.args as Record<string, unknown> | undefined;
         changes?.start(event.toolCallId, ["exec", "bash"].includes(event.toolName) && !args?.background && !event.hideFromChannelProgress);
       } else if (event.type === "tool_execution_end") {
-        const result = event.result as { details?: { status?: string; exitCode?: number } } | undefined;
-        paths = changes?.finish(event.toolCallId, !event.isError && result?.details?.status !== "running" && !result?.details?.exitCode);
+        const result = event.result as { details?: { status?: string } } | undefined;
+        paths = changes?.finish(event.toolCallId, !event.isError && !nativeToolFailed(result) && result?.details?.status !== "running");
       }
       this.queue = this.queue.then(() => this.publish(event, segment, paths)).catch((error) => {
         console.error("Matrix native progress delivery failed:", error.message);
@@ -150,7 +151,7 @@ export class MatrixTaskProgress {
       const call = this.calls.get(event.toolCallId);
       if (call) {
         call.block = { ...call.block, result: this.bounded(event.result),
-          status: event.isError ? "failed" : "succeeded", finished_at: Date.now() };
+          status: event.isError || nativeToolFailed(event.result) ? "failed" : "succeeded", finished_at: Date.now() };
         const info = call.block.file_activity as { path: string } | undefined;
         if (info && call.eventId) call.block.arguments = { path: info.path };
         if (paths?.length) Object.assign(call.block, await fileActivity(paths, this.project));

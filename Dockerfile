@@ -49,6 +49,7 @@ RUN git -C /opt/openclaw apply /tmp/agentteams-observability.patch
 COPY patches/work-admission.patch /tmp/agentteams-work-admission.patch
 RUN git -C /opt/openclaw apply /tmp/agentteams-work-admission.patch
 
+COPY runtime/agentteams-tool-status.ts /opt/openclaw/src/agents/agentteams-tool-status.ts
 COPY runtime/agentteams-task-journal.ts /opt/openclaw/src/agents/agentteams-task-journal.ts
 COPY runtime/agentteams-task-checkpoint.ts /opt/openclaw/src/agents/agentteams-task-checkpoint.ts
 COPY runtime/agentteams-task-protocol.ts /opt/openclaw/src/agents/agentteams-task-protocol.ts

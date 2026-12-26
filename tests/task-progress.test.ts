@@ -3,6 +3,24 @@ import { Agent } from "/opt/openclaw/packages/agent-core/src/agent.js";
 import { createTurnSequenceStream, makeTool, model } from "/opt/openclaw/packages/agent-core/src/agent-loop.test-support.js";
 import { MatrixTaskProgress } from "/opt/openclaw/src/agents/agentteams-task-progress.js";
 
+it.each([
+  ["read", { status: "error", error: "ENOENT" }, false, "failed"],
+  ["exec", { status: "completed", exitCode: 2 }, false, "failed"],
+  ["exec", { status: "completed", exitCode: 0 }, false, "succeeded"],
+  ["read", {}, true, "failed"],
+  ["read", {}, false, "succeeded"],
+] as const)("projects native tool status for %s %j with error flag %s", async (toolName, details, isError, expected) => {
+  const sent: any[] = [];
+  const display = new MatrixTaskProgress(async (content) => { sent.push(content); return "$event"; }, "openclaw:status");
+  let emit!: (event: any) => void;
+  display.attach({ subscribe(fn) { emit = fn; return () => {}; } });
+  emit({ type: "tool_execution_start", toolName, toolCallId: "call", args: {} });
+  emit({ type: "tool_execution_end", toolName, toolCallId: "call", isError, result: { details } });
+  await display.flush();
+  display.release();
+  expect(sent[1]["m.new_content"]["org.agentteams.run"].blocks[0].status).toBe(expected);
+});
+
 it("keeps the display binding across separately loaded channel and native bundles", async () => {
   const display = new MatrixTaskProgress(async () => "$event", "openclaw:task:bundle-boundary");
   vi.resetModules();

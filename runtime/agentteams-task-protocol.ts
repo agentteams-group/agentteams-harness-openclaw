@@ -36,7 +36,7 @@ export function installTaskModelBoundary(frame: TaskProtocolFrame | undefined, n
 }) {
   if (!frame) return;
   frame.inputCheckpointAvailable = true;
-  MatrixTaskProgress.get(frame.progressRunId)?.attach(native.session.agent, frame.prepared?.context?.outputDirectory);
+  MatrixTaskProgress.get(frame.progressRunId)?.attach(native.session.agent, frame.prepared?.execution ? frame.prepared.context?.outputDirectory : undefined);
   const next = native.session.agent.streamFn;
   native.session.agent.streamFn = async (model: any, context: any, options: any) => {
     if (frame.unresolvedEffects) throw new Error("Native tool outcome requires verification before another model call");

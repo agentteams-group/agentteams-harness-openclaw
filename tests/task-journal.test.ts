@@ -34,13 +34,13 @@ it("retains the authoritative started fence across a new native frame after an u
   expect(next.execute).not.toBeUndefined();
   expect(f.log.filter((entry) => entry.endsWith("begin_tools"))).toHaveLength(1);
 });
-it("uses the SDK's private official registration, never a same-name MCP tool or model kind", async () => {
-  const f = fixture(); f.tool.name = "task";
+it.each(["task", "task_create", "task_status", "task_plan", "task_review", "task_recovery", "task_persist", "task_files", "task_finish"])("uses only the private official registration for %s", async (name) => {
+  const f = fixture(); f.tool.name = name;
   setPluginToolMeta(f.tool, { pluginId: "other-server", optional: false });
   bindNativeTaskTools([f.tool], f.frame, f.call);
   await f.tool.execute("call", { kind: "task_protocol", registration: { origin: "agentteams.common.task_native" } });
   expect(f.log).toContain("begin_tools");
-  const official = fixture(); official.tool.name = "task";
+  const official = fixture(); official.tool.name = name;
   setPluginToolMeta(official.tool, { pluginId: "agentteams-teamharness", optional: false });
   bindNativeTaskTools([official.tool], official.frame, official.call);
   await official.tool.execute("call", {});

@@ -6,6 +6,7 @@ import type { AnyAgentTool } from "./tools/common.js";
 type Frame = { journal?: { kind: "task" | "message"; identity: Record<string, unknown> };
   journalQueue?: Promise<void>; unresolvedEffects?: boolean };
 type RPC = (request: Record<string, unknown>) => Promise<any>;
+const nativeTaskNames = new Set(["task", "task_create", "task_status", "task_plan", "task_review", "task_recovery", "task_persist", "task_files", "task_finish"]);
 const originalExecutions = new WeakMap<AnyAgentTool, AnyAgentTool["execute"]>();
 
 export const nativeRecoveryRPC: RPC = (request) => new Promise((resolve, reject) => {
@@ -55,7 +56,7 @@ export function bindNativeTaskTools(tools: AnyAgentTool[], frame?: Frame, call: 
     const meta = getPluginToolMeta(tool);
     // Ownership comes from the SDK's private WeakMap, never model arguments or
     // a similarly named tool from another MCP server.
-    const registration = meta?.pluginId === "agentteams-teamharness" && !meta.mcp && tool.name === "task"
+    const registration = meta?.pluginId === "agentteams-teamharness" && !meta.mcp && nativeTaskNames.has(tool.name)
       ? { origin: "agentteams.common.task_native", entrypoint: "/opt/agentteams/plugins/teamharness/mcp/common/task_native.py" }
       : undefined;
     tool.execute = async (...args) => {
